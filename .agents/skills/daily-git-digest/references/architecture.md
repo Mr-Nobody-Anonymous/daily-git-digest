@@ -1,73 +1,48 @@
 # Daily Git Digest Architecture & Automation Reference
 
-This document explains the architectural patterns for running self-updating, continuous skill workflows within the Antigravity ecosystem.
+This document describes the modular pipeline architecture and state model for `daily-git-digest`.
 
 ---
 
-## 1. Operating Model & Constraints
+## 1. Module Layout
 
-### Trigger on Demand
-Antigravity skills do not run as ambient, unprompted background daemons inside the editor. They are activated when:
-1. A user prompt matches the skill's frontmatter trigger criteria (e.g., *"generate today's git digest"*).
-2. The user or an agent invokes a workflow slash command.
-3. An external trigger (Task Scheduler, Cron, or GitHub Actions) invokes a headless CLI or agent session.
-
-### Deterministic Focus
-Rather than attempting to do all possible project management tasks, this skill specializes in:
-- Extracting exact Git revision history.
-- Classifying changes deterministically via regex-backed Conventional Commit rules.
-- Writing structured markdown rollups and appending to release notes.
+```text
+.agents/skills/daily-git-digest/scripts/
+├── digest_generator.py   # CLI entrypoint, config loader, multi-repo coordinator, state manager
+├── git_utils.py          # Git CLI queries, repo discovery, numstat churn, health, diff hygiene scan
+├── analyzer.py           # Conventional Commits & breaking change parser, self-audit, GitHub API client
+├── renderers.py          # Markdown, JSON, standalone HTML, webhook payloads, RELEASE_NOTES.md merger
+└── schedule_task.ps1     # Windows Task Scheduler helper (Register, Status, RunNow, DryRun, Unregister)
+```
 
 ---
 
-## 2. Achieving Daily Self-Updating Behavior
-
-To make this workflow run autonomously every day and stay current, three interlocking mechanisms are implemented:
+## 2. Pipeline Execution Flow
 
 ```mermaid
 flowchart TD
-    A["External Trigger<br/>(Task Scheduler / GitHub Actions / User)"] --> B["digest_generator.py"]
-    B --> C["Read .digest_state.json<br/>(High-Water Mark Hash)"]
-    C --> D{"New Commits<br/>Since Last Run?"}
-    D -- "No" --> E["Exit Early (Idempotent)"]
-    D -- "Yes" --> F["Extract & Categorize Commits"]
-    F --> G["Generate reports/daily-digest-YYYY-MM-DD.md"]
-    G --> H["Prepend to RELEASE_NOTES.md"]
-    H --> I["Update .digest_state.json<br/>(New Head Hash & Timestamp)"]
-    I --> J["Self-Audit Verification Check"]
+    Trigger["Trigger (CLI / Task Scheduler / GitHub Actions)"] --> Config["Load CLI Flags & .digest_config.json"]
+    Config --> Discover["Resolve Repo(s) (--repo-path / --scan-dir)"]
+    Discover --> Window["Resolve Commit Window (range / since-tag / state / days)"]
+    Window --> Fetch["Extract Commits, Parents, Full Body & Numstat"]
+    Fetch --> Filter["Filter Automated / Excluded Commits"]
+    Filter --> Empty{"All repos skipped/empty?"}
+    Empty -- "Yes (--skip-if-empty)" --> Skip["Exit 0 without writing spam report"]
+    Empty -- "No" --> Analyze["Categorize, Extract Breaking Changes, Self-Audit & Health/Diff Scan"]
+    Analyze --> Render["Render Markdown / JSON / HTML / Webhook"]
+    Render --> Release["Deduplicate & Update RELEASE_NOTES.md"]
+    Release --> Persist["Save .digest_state.json (per-repo hashes & same-day merge buffer)"]
 ```
 
-### A. Trigger-Based Refresh & State Tracking (`.digest_state.json`)
-The script stores state in `.digest_state.json`:
-```json
-{
-  "last_run_timestamp": "2026-09-28T09:00:00",
-  "last_commit_hash": "a1b2c3d4e5f6...",
-  "digests_generated_count": 12
-}
-```
-Whenever triggered, it evaluates:
-- If `last_commit_hash` equals `HEAD`, it exits cleanly without producing redundant duplicate reports.
-- If new commits are detected, it audits the revision range `last_commit_hash..HEAD`.
-- If no state file exists, it defaults to `--days 1` (last 24 hours).
+---
 
-### B. External Automation
+## 3. Key Design Decisions
 
-#### Option 1: Local Windows Task Scheduler
-The companion script `schedule_task.ps1` registers a daily scheduled task in Windows:
-```powershell
-# Register to run daily at 9:00 AM
-powershell -ExecutionPolicy Bypass -File .agents/skills/daily-git-digest/scripts/schedule_task.ps1 -Action Register -DailyTime "09:00"
+### Reliable Diff Calculation Without Reflog Fragility
+Using `git diff @{date} HEAD` fails in shallow/fresh CI clones lacking reflog history. Instead, `git_utils.fetch_diff_and_churn_metrics` resolves the parent commit of the oldest audited commit (falling back to Git's empty tree hash `4b825dc642cb6eb9a060e54bf8d69288fbee4904` for root commits) and batches `--numstat` per commit in a single `git log --no-walk --stdin` invocation.
 
-# Check status
-powershell -ExecutionPolicy Bypass -File .agents/skills/daily-git-digest/scripts/schedule_task.ps1 -Action Status
-```
+### Breaking the Automated CI Feedback Loop
+Scheduled CI workflows commit generated reports (`[skip ci]`). Without filtering, the next midnight run audits that bot commit and emits another digest commit every day. Passing `--skip-automated --skip-if-empty` skips automated digest commits and avoids writing `.digest_state.json` or empty reports until a substantive commit arrives.
 
-#### Option 2: Remote CI/CD via GitHub Actions (`daily-digest.yml`)
-Runs every midnight UTC on GitHub runners. Automatically commits new daily reports and release notes back to the repository.
-
-### C. Self-Audit Evaluation Loop
-Before concluding, the skill runs verification checks:
-1. **Markdown Structural Integrity**: Verifies that headers, metrics table, and lists are formatted properly without orphan tokens.
-2. **Release Notes Deduplication**: Ensures duplicate entries for the same date are not stacked repeatedly.
-3. **Commit Hash Traceability**: Ensures all hashes referenced in reports actually resolve to valid commits in the Git object database.
+### Same-Day Lossless Incremental Digests
+`.digest_state.json` stores `daily_commits` (pruned to the last 14 days). Subsequent incremental runs on the same day merge previously audited commits with new commits so earlier work is retained cleanly in `daily-digest-YYYY-MM-DD.*` and deduplicated by hash in `RELEASE_NOTES.md`.

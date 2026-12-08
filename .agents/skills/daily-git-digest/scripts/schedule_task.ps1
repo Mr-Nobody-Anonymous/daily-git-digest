@@ -3,55 +3,123 @@
     Manages a Windows Scheduled Task for Daily Git Digest automated execution.
 
 .DESCRIPTION
-    Provides automated Register, Status, and Unregister actions for running the
-    Daily Git Digest script on an automated daily schedule.
-
-.PARAMETER Action
-    Register, Status, RunNow, or Unregister.
-
-.PARAMETER DailyTime
-    Daily execution time (e.g. "09:00"). Default is "09:00".
-
-.PARAMETER RepoPath
-    Target repository path to audit. Defaults to the repository root.
+    Provides Register, Status, RunNow, DryRun, and Unregister actions for running
+    the Daily Git Digest generator on a local schedule across one or more repositories.
 #>
 
 param (
-    [ValidateSet("Register", "Status", "RunNow", "Unregister")]
+    [ValidateSet("Register", "Status", "RunNow", "DryRun", "Unregister")]
     [string]$Action = "Status",
-    
+
     [string]$DailyTime = "09:00",
-    
-    [string]$RepoPath = (Resolve-Path "$PSScriptRoot\..\..\..\..").Path
+
+    [string]$RepoPath = "",
+
+    [string]$ScanDir = "",
+
+    [string]$ConfigPath = "",
+
+    [string]$OutputDir = "reports",
+
+    [string]$Formats = "markdown",
+
+    [switch]$UpdateReleaseNotes,
+
+    [switch]$IncludeGitHub,
+
+    [switch]$AuditHealth,
+
+    [bool]$SkipAutomated = $true
 )
 
-$TaskName = "DailyGitDigest-$((Get-Item $RepoPath).Name)"
-$PythonExe = (Get-Command python.exe -ErrorAction SilentlyContinue).Source
+function Resolve-RepoRoot {
+    param([string]$RequestedPath)
+    if ($RequestedPath) {
+        return (Resolve-Path $RequestedPath).Path
+    }
+    $skillAnchor = Resolve-Path "$PSScriptRoot\..\..\..\.." -ErrorAction SilentlyContinue
+    if ($skillAnchor -and (Test-Path (Join-Path $skillAnchor.Path ".git"))) {
+        return $skillAnchor.Path
+    }
+    $gitTop = & git rev-parse --show-toplevel 2>$null
+    if ($LASTEXITCODE -eq 0 -and $gitTop) {
+        return (Resolve-Path $gitTop.Trim()).Path
+    }
+    return (Get-Location).Path
+}
+
+function Resolve-PythonExecutable {
+    $candidates = @()
+    foreach ($name in @("python.exe", "python3.exe", "python", "py.exe")) {
+        $cmds = Get-Command $name -All -ErrorAction SilentlyContinue
+        foreach ($c in $cmds) {
+            if ($c.Source -and ($c.Source -notlike "*\Microsoft\WindowsApps\*")) {
+                $candidates += $c.Source
+            }
+        }
+    }
+    if ($candidates.Count -gt 0) {
+        return $candidates[0]
+    }
+    return $null
+}
+
+$ResolvedTarget = if ($ScanDir) { (Resolve-Path $ScanDir).Path } else { Resolve-RepoRoot $RepoPath }
+$SafeName = ((Split-Path $ResolvedTarget -Leaf) -replace "[^A-Za-z0-9._-]", "_")
+$TaskName = "DailyGitDigest-$SafeName"
 $ScriptPath = Join-Path $PSScriptRoot "digest_generator.py"
 
-if (-not $PythonExe) {
-    Write-Error "Python executable was not found in PATH."
+if (-not (Test-Path $ScriptPath)) {
+    Write-Error "digest_generator.py not found at '$ScriptPath'."
     exit 1
 }
 
+$PythonExe = Resolve-PythonExecutable
+if (-not $PythonExe) {
+    Write-Error "No usable Python executable was found in PATH (excluding WindowsApps Store alias)."
+    exit 1
+}
+
+$DryArgs = @($ScriptPath)
+if ($ConfigPath) {
+    $DryArgs += @("--config", (Resolve-Path $ConfigPath).Path)
+} elseif ($ScanDir) {
+    $DryArgs += @("--scan-dir", $ResolvedTarget)
+} else {
+    $DryArgs += @("--repo-path", $ResolvedTarget)
+}
+$DryArgs += @("--output-dir", $OutputDir)
+if ($Formats) {
+    $fmtList = @($Formats -split "[,\s]+" | Where-Object { $_ })
+    if ($fmtList.Count -gt 0) {
+        $DryArgs += @("--format") + $fmtList
+    }
+}
+if ($UpdateReleaseNotes) { $DryArgs += "--update-release-notes" }
+if ($SkipAutomated) { $DryArgs += @("--skip-automated", "--skip-if-empty") }
+if ($IncludeGitHub) { $DryArgs += "--github" }
+if ($AuditHealth) { $DryArgs += "--audit-health" }
+
+$ArgumentString = ($DryArgs | ForEach-Object {
+    if ($_ -match "\s") { "`"$_`"" } else { $_ }
+}) -join " "
+
 switch ($Action) {
     "Register" {
-        Write-Host "Registering daily scheduled task '$TaskName' at $DailyTime..." -ForegroundColor Cyan
-        
-        $ArgumentList = "`"$ScriptPath`" --repo-path `"$RepoPath`" --output-dir `"reports`" --update-release-notes"
-        $TaskAction = New-ScheduledTaskAction -Execute $PythonExe -Argument $ArgumentList -WorkingDirectory $RepoPath
-        
+        if ($DailyTime -notmatch "^([01]?\d|2[0-3]):[0-5]\d$") {
+            Write-Error "Invalid -DailyTime '$DailyTime'. Expected HH:mm (24-hour format)."
+            exit 1
+        }
         $TimeParts = $DailyTime.Split(":")
         $TriggerTime = (Get-Date).Date.AddHours([int]$TimeParts[0]).AddMinutes([int]$TimeParts[1])
+        $TaskAction = New-ScheduledTaskAction -Execute $PythonExe -Argument $ArgumentString -WorkingDirectory $ResolvedTarget
         $TaskTrigger = New-ScheduledTaskTrigger -Daily -At $TriggerTime
-        
         $TaskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-        
-        Register-ScheduledTask -TaskName $TaskName -Action $TaskAction -Trigger $TaskTrigger -Settings $TaskSettings -Description "Runs Daily Git & Project Digest generation" -Force
-        
-        Write-Host "✅ Task successfully registered. It will trigger daily at $DailyTime." -ForegroundColor Green
+
+        Register-ScheduledTask -TaskName $TaskName -Action $TaskAction -Trigger $TaskTrigger -Settings $TaskSettings -Description "Runs Daily Git & Project Digest generation for $SafeName" -Force | Out-Null
+        Write-Host "Registered scheduled task '$TaskName' daily at $DailyTime using $PythonExe." -ForegroundColor Green
     }
-    
+
     "Status" {
         Write-Host "Checking status for task '$TaskName'..." -ForegroundColor Cyan
         $Task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
@@ -64,19 +132,25 @@ switch ($Action) {
             Write-Host "Next Run:     $($Info.NextRunTime)"
         } else {
             Write-Host "Task '$TaskName' is not registered." -ForegroundColor Yellow
-            Write-Host "To register, run: .\schedule_task.ps1 -Action Register -DailyTime `"09:00`""
+            Write-Host "To register: .\schedule_task.ps1 -Action Register -DailyTime `"09:00`""
         }
     }
 
     "RunNow" {
-        Write-Host "Executing task '$TaskName' immediately..." -ForegroundColor Cyan
+        Write-Host "Running '$TaskName' via scheduled task..." -ForegroundColor Cyan
         Start-ScheduledTask -TaskName $TaskName
-        Write-Host "✅ Task triggered." -ForegroundColor Green
+        Write-Host "Task triggered." -ForegroundColor Green
+    }
+
+    "DryRun" {
+        Write-Host "Running dry-run: $PythonExe $ArgumentString --dry-run" -ForegroundColor Cyan
+        & $PythonExe @DryArgs "--dry-run"
+        exit $LASTEXITCODE
     }
 
     "Unregister" {
         Write-Host "Unregistering task '$TaskName'..." -ForegroundColor Cyan
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-        Write-Host "✅ Task unregistered." -ForegroundColor Green
+        Write-Host "Task unregistered (if it existed)." -ForegroundColor Green
     }
 }

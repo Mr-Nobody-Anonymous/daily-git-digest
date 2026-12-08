@@ -7,4 +7,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ### [Unreleased]
-*(Daily rollups and pending release items are automatically prepended below)*
+*(Daily rollups and release items are automatically merged and deduplicated below)*

@@ -4,7 +4,16 @@ on:
   schedule:
     # Runs at 00:00 UTC every day
     - cron: '0 0 * * *'
-  workflow_dispatch: # Allows manual trigger from GitHub UI
+  workflow_dispatch:
+    inputs:
+      weekly:
+        description: Generate weekly 7-day rollup instead of daily digest
+        type: boolean
+        default: false
+      include_github:
+        description: Enrich report with GitHub PRs, issues, and workflow runs
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -21,14 +30,29 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
 
       - name: Run Daily Digest Generator
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          EXTRA_ARGS=""
+          if [ "${{ inputs.weekly }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --weekly"
+          fi
+          if [ "${{ inputs.include_github }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --github"
+          fi
           python .agents/skills/daily-git-digest/scripts/digest_generator.py \
             --repo-path "." \
             --output-dir "reports" \
-            --update-release-notes
+            --timezone utc \
+            --skip-automated \
+            --skip-if-empty \
+            --audit-health \
+            --format markdown json \
+            --update-release-notes \
+            $EXTRA_ARGS
 
       - name: Commit and push updates
         run: |

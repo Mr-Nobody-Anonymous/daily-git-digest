@@ -1,168 +1,116 @@
 ---
 name: daily-git-digest
-description: Automatically audit git commits, generate daily engineering digests, and maintain release notes. Use when the user asks to summarize daily git activity, generate release notes, audit repo changes, or run the daily changelog pipeline.
+description: Automatically audit git commits, generate daily/weekly engineering digests across one or more repositories, inspect repository health and diff hygiene, and maintain deduplicated release notes. Use when the user asks to summarize git activity, generate release notes, audit repo changes or PRs, or run the daily changelog pipeline.
 ---
 
 # Daily Project & Git Digest Skill
 
-This skill guides the AI agent through performing deterministic, autonomous daily audits of any Git repository. It extracts changes, groups commits by conventional commit types, identifies contributors, calculates code metrics, generates structured markdown reports, and updates rolling release notes while maintaining incremental state tracking.
+This skill guides deterministic daily and weekly audits across one or more Git repositories. It extracts commits and message bodies, classifies changes with full Conventional Commits support (including breaking changes, security, and reverts), calculates file-level churn and contributor activity, checks repository health and diff hygiene, optionally queries GitHub PR/issue activity, writes Markdown/JSON/HTML/Webhook digests, and updates deduplicated rolling release notes.
 
 ---
 
 ## 1. Operating Modes & Decision Matrix
 
-The agent should select the appropriate execution path based on available capabilities:
-
 ```mermaid
 flowchart TD
     Start["User Request / Scheduled Trigger"] --> CheckEnv{"Can run local scripts?"}
     CheckEnv -- Yes --> CheckPython{"Is Python 3 available?"}
-    CheckPython -- Yes --> Mode1["Mode 1: Automated Script Runner<br/>(digest_generator.py)"]
-    CheckPython -- No --> Mode2["Mode 2: Direct Git Tool Execution<br/>(git log / diff CLI)"]
-    CheckEnv -- No --> Mode3["Mode 3: Conversational In-Memory Parsing<br/>(Pasted Git Logs / Direct Text)"]
+    CheckPython -- Yes --> Mode1["Mode 1: Automated Pipeline (digest_generator.py)"]
+    CheckPython -- No --> Mode2["Mode 2: Direct Git CLI (git log / numstat / status)"]
+    CheckEnv -- No --> Mode3["Mode 3: In-Memory Log Parsing"]
     Mode1 --> Audit["Self-Audit & State Persistence"]
     Mode2 --> Audit
     Mode3 --> Formatter["Format Digest & Release Notes"]
 ```
 
-### Mode 1: Automated Script Execution (Preferred when Python & tools are available)
-Run the bundled generator script to parse commits, diff statistics, and update state:
+### Mode 1: Automated Script Execution (Preferred)
+Run the generator script across one repository, explicit repository lists, or an entire workspace folder:
+
 ```bash
-python .agents/skills/daily-git-digest/scripts/digest_generator.py --repo-path "." --output-dir "reports" --update-release-notes
+# Single repository with health checks, diff scan, and deduplicated release notes
+python .agents/skills/daily-git-digest/scripts/digest_generator.py \
+  --repo-path "." --output-dir "reports" --skip-automated --skip-if-empty \
+  --audit-health --scan-diffs --update-release-notes
+
+# Multi-repo portfolio across Desktop or workspace folder (Markdown + JSON + HTML)
+python .agents/skills/daily-git-digest/scripts/digest_generator.py \
+  --scan-dir "." --output-dir "reports" --days 1 --format markdown json html
+
+# Weekly rollup since last 7 days with GitHub PR/issue enrichment
+python .agents/skills/daily-git-digest/scripts/digest_generator.py \
+  --repo-path "." --weekly --github --format markdown html
 ```
 
-### Mode 2: Direct Git Tool Execution (When Git CLI is available but Python is not)
+### Mode 2: Direct Git Tool Execution (Fallback when Python is unavailable)
 1. **Determine Commit Range**:
-   * Inspect `.digest_state.json` if it exists to get `last_commit_hash`.
-   * If `last_commit_hash` exists: verify with `git rev-parse --verify <hash>`. If valid and not equal to HEAD, range is `<last_commit_hash>..HEAD`. If equal, stop early: "No new commits since last digest run."
-   * If missing or invalid: use `--since="24 hours ago"`.
-2. **Extract Commit Log**:
+   * Inspect `.digest_state.json` for `last_commit_hash`. Verify with `git cat-file -e <hash>^{commit}`. If equal to `HEAD`, report no new commits; otherwise audit `<last_commit_hash>..HEAD`.
+   * If missing or overridden, use `--since="YYYY-MM-DDT00:00:00"`.
+2. **Extract Commit Records & Bodies**:
    ```bash
-   git log <RANGE> --pretty=format:"%h%x1f%H%x1f%an%x1f%ad%x1f%s" --date=short
+   git log <RANGE> --format="%h%x1f%H%x1f%an%x1f%aI%x1f%P%x1f%s%x1f%b%x1e"
    ```
-3. **Extract Diff Statistics**:
+3. **Compute Diff & File Churn** (avoid `git diff @{date}` reflog syntax on CI clones; resolve the parent of the oldest commit or empty tree `4b825dc642cb6eb9a060e54bf8d69288fbee4904`):
    ```bash
-   git diff --shortstat <RANGE>
-   ```
-4. **Extract Merges & Pull Requests**:
-   ```bash
-   git log <RANGE> --merges --pretty=format:"%h %s (%an)"
+   git diff --shortstat <BASE>..<HEAD>
+   git log --no-walk --stdin --root -m --first-parent --numstat
    ```
 
-### Mode 3: In-Memory Conversational Parsing (When no local tools are available or logs are pasted)
-If the user pastes raw `git log` output into the chat, the agent parses the commit records directly in memory, applies the Conventional Commits rules below, formats the digest markdown in the response, and produces release notes entries.
+### Mode 3: In-Memory Conversational Parsing
+When only pasted `git log` text is available, apply the Conventional Commits rules below and format the report directly in chat.
 
 ---
 
 ## 2. Conventional Commits Categorization Rules
 
-When categorizing commits, match commit subject lines against the following regex patterns (case-insensitive):
+Match commit subjects (case-insensitive) and footers against these rules:
 
-| Category | Emoji & Section Title | Match Patterns | Description & Examples |
-| :--- | :--- | :--- | :--- |
-| **Breaking Changes** | ⚠️ Breaking Changes | `BREAKING CHANGE:`, `^[a-z]+(\([^\)]+\))?!:` | Breaking API or behavior changes. Must be elevated to top banner. |
-| **Features** | 🚀 Features & Enhancements | `^feat(\([^\)]+\))?:`, `^feature(\([^\)]+\))?:` | New capabilities, user-facing enhancements, endpoints. |
-| **Fixes** | 🐛 Bug Fixes | `^fix(\([^\)]+\))?:`, `^bugfix(\([^\)]+\))?:`, `^hotfix(\([^\)]+\))?:` | Patches, bug resolutions, defect corrections. |
-| **Documentation** | 📚 Documentation & Guides | `^docs?(\([^\)]+\))?:` | README, API docs, comments, architectural specs. |
-| **Refactoring** | ♻️ Refactoring & Performance | `^refactor(\([^\)]+\))?:`, `^perf(\([^\)]+\))?:`, `^style(\([^\)]+\))?:` | Code restructuring, performance optimizations, formatting. |
-| **Tests** | 🧪 Tests & Coverage | `^tests?(\([^\)]+\))?:` | Unit tests, integration tests, end-to-end suites. |
-| **Maintenance** | 🔧 Maintenance & Chores | `^chore(\([^\)]+\))?:`, `^build(\([^\)]+\))?:`, `^ci(\([^\)]+\))?:` | Dependencies, build tooling, CI/CD pipelines, workflows. |
-| **Merges** | 🔀 Merges & Pull Requests | `^Merge\s+(pull\s+request\|branch)` | PR and branch merges. Extract issue or PR reference (#123). |
+| Category | Emoji & Title | Match Patterns |
+| :--- | :--- | :--- |
+| **Breaking Changes** | ⚠️ Breaking Changes | `BREAKING CHANGE:` / `BREAKING-CHANGE:` in footer, or `^[a-z0-9_-]+(\([^)\r\n]+\))?!:` in subject (elevated into top warning banner and primary category) |
+| **Features** | 🚀 Features & Enhancements | `^(feat\|feature)(\([^)\r\n]+\))?!?:` |
+| **Bug Fixes** | 🐛 Bug Fixes | `^(fix\|bugfix\|hotfix)(\([^)\r\n]+\))?!?:` |
+| **Security** | 🔒 Security | `^(sec\|security)(\([^)\r\n]+\))?!?:` |
+| **Reverts** | ⏪ Reverts | `^revert(\([^)\r\n]+\))?!?:`, `^Revert\s+"` |
+| **Refactoring** | ♻️ Refactoring & Performance | `^(refactor\|perf\|style)(\([^)\r\n]+\))?!?:` |
+| **Tests** | 🧪 Tests & Coverage | `^tests?(\([^)\r\n]+\))?!?:` |
+| **Documentation** | 📚 Documentation & Guides | `^docs?(\([^)\r\n]+\))?!?:` |
+| **Maintenance** | 🔧 Maintenance & Chores | `^(chore\|build\|ci\|deps\|ops)(\([^)\r\n]+\))?!?:` |
+| **Merges** | 🔀 Merges & Pull Requests | `^Merge\s+(pull\s+request\|branch\|remote-tracking\s+branch\|tag)\b` |
 
-*Any commit that does not match these patterns is placed under a general **Other Changes** subsection.*
-
----
-
-## 3. Daily Digest Markdown Output Structure
-
-Generate reports saved to `reports/daily-digest-YYYY-MM-DD.md` (or printed in the conversation in Mode 3) following this exact layout:
-
-```markdown
-# 📅 Daily Project & Git Digest: <REPO_NAME>
-**Date:** YYYY-MM-DD | **Branch:** `<BRANCH>` | **Total Commits:** <N>
-
-## 📊 Executive Metrics
-| Metric | Count |
-| :--- | :--- |
-| **Commits Audited** | <N> |
-| **Active Contributors** | <N> (<LIST_OF_NAMES>) |
-| **Files Changed** | <N> |
-| **Lines Added / Removed** | +<INSERTIONS> / -<DELETIONS> |
-
-<!-- If breaking changes exist -->
-> [!WARNING]
-> **Breaking Changes Detected:**
-> - [`<HASH>`] **<SUBJECT>** — *<AUTHOR>*
-
-## 🚀 Features & Enhancements
-- [`<HASH>`] **<SUBJECT>** — *<AUTHOR>*
-
-## 🐛 Bug Fixes
-- [`<HASH>`] **<SUBJECT>** — *<AUTHOR>*
-
-## 📚 Documentation & Guides
-- [`<HASH>`] **<SUBJECT>** — *<AUTHOR>*
-
-## ♻️ Refactoring & Performance
-- [`<HASH>`] **<SUBJECT>** — *<AUTHOR>*
-
-## 🔧 Maintenance & Chores
-- [`<HASH>`] **<SUBJECT>** — *<AUTHOR>*
-
----
-*(Report automatically generated by `daily-git-digest` skill)*
-```
+Unmatched subjects go to `📦 Other Changes`.
 
 ---
 
-## 4. Rolling Release Notes Maintenance (`RELEASE_NOTES.md`)
+## 3. Daily & Portfolio Digest Output Formats
 
-When updating `RELEASE_NOTES.md`:
-1. Check if `RELEASE_NOTES.md` exists in the repository root. If not, initialize with `# Release Notes\n\n`.
-2. Filter commits to **only user-facing entries**:
-   * Elevate `Features` and `Bug Fixes`.
-   * Exclude internal `chores`, `ci`, and trivial typos unless requested.
-3. Prepend the daily rollup under the top header:
-   ```markdown
-   ### [YYYY-MM-DD] Daily Rollup
-   #### Features
-   - <subject> (<short_hash>)
-   
-   #### Bug Fixes
-   - <subject> (<short_hash>)
-   ```
+Supported via `--format markdown json html slack discord all`:
+* **Markdown** (`reports/daily-digest-YYYY-MM-DD.md` or `weekly-digest-YYYY-MM-DD.md`): executive metrics, multi-repo portfolio table (when >1 repo), `> [!WARNING]` breaking changes banner, categorized commits with linked SHAs and `#123` / `GH-123` refs (from subject and body), contributor leaderboard, collapsible top modified files & language extension churn, optional GitHub PR/issue/workflow status, optional repository health & diff hygiene alerts, and self-audit summary.
+* **JSON** (`.json`): structured payload (`schema_version: 2`) containing summary totals and full per-repo data.
+* **HTML** (`.html`): standalone dark-themed report with KPI cards and client-side search filter.
+* **Webhook** (`--webhook-url` / `DIGEST_WEBHOOK_URL`): Slack or Discord concise notification payload.
 
 ---
 
-## 5. Self-Audit & Quality Maintenance Loop
+## 4. Rolling Release Notes (`RELEASE_NOTES.md`)
 
-When concluding an audit (whether via tool or conversationally), execute this quality loop:
-
-1. **Ticket & PR Cross-Referencing**:
-   * Scan commit messages for ticket patterns (e.g. `#123`, `JIRA-456`, `GH-789`).
-   * When ticket numbers are detected, ensure they are preserved and linked in the generated report.
-2. **Gapless Verification**:
-   * Verify that every commit between `last_commit_hash` and `HEAD` is accounted for in one of the categories.
-   * If any merge conflicts or orphaned commits are detected, flag them in an audit note.
-3. **State Persistence**:
-   * Update `.digest_state.json` with the current run parameters:
-     ```json
-     {
-       "last_run_timestamp": "ISO_TIMESTAMP",
-       "last_commit_hash": "FULL_HEAD_SHA",
-       "digests_generated_count": 4
-     }
-     ```
-4. **Idempotency Guard**:
-   * If `HEAD` matches `last_commit_hash`, report:
-     `Notice: No new commits since last digest run (<short_hash>). Skipping report generation.`
+When `--update-release-notes` is set:
+1. Initializes `RELEASE_NOTES.md` if absent, or inserts cleanly under `### [Unreleased]` or `# Release Notes`.
+2. Includes `Breaking Changes`, `Security`, `Features`, and `Bug Fixes`.
+3. Deduplicates entries under an existing `### [YYYY-MM-DD] Daily Rollup` (or `### [<release-version>] - YYYY-MM-DD`) heading instead of stacking duplicate sections across multiple same-day runs.
 
 ---
 
-## 6. Automation Daemons & Cloud Runners
+## 5. Self-Audit, Loop Prevention & State Persistence
 
-For persistent unattended execution:
-* **Local Daemon (Windows)**:
+1. **Automated Self-Audit Loop Prevention**: Passing `--skip-automated --skip-if-empty` excludes bot digest commits (`github-actions[bot]` digest updates and `[skip digest]` markers) and exits cleanly without creating spam commits when no substantive commits landed.
+2. **Same-Day Incremental Merge**: By default (`--merge-same-day`), multiple incremental runs on the same calendar day combine earlier `daily_commits` from `.digest_state.json` so morning commits are preserved alongside evening commits.
+3. **Verification Checks**: Every run confirms `gapless_verified`, git ODB hash resolvability (`git cat-file -e`), conventional commit compliance %, and ticket/PR coverage %. Passing `--strict-audit` exits with code `2` if self-audit fails or diff scanning detects unredacted secret patterns.
+
+---
+
+## 6. Automation & Configuration
+
+* **Config file**: Run `python .agents/skills/daily-git-digest/scripts/digest_generator.py --init-config` to generate `.digest_config.json`.
+* **Windows Task Scheduler**:
   `powershell -ExecutionPolicy Bypass -File .agents/skills/daily-git-digest/scripts/schedule_task.ps1 -Action Register -DailyTime "09:00"`
-* **Remote CI (GitHub Actions)**:
-  Uses `.github/workflows/daily-digest.yml` configured on cron schedule (`0 0 * * *`) with `contents: write` permissions.
+* **GitHub Actions**: `.github/workflows/daily-digest.yml` (midnight UTC cron) and `.github/workflows/tests.yml` (`unittest` across Python 3.10 and 3.12).
