@@ -1,0 +1,257 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-09T08:44:58.005865+00:00",
+  "date": "2026-12-09",
+  "period_label": "Daily",
+  "summary": {
+    "repositories_count": 1,
+    "total_commits": 1,
+    "unique_contributors": 1,
+    "contributors": [
+      "Mr-Nobody-Anonymous"
+    ],
+    "total_files_changed": 15,
+    "total_insertions": 3034,
+    "total_deletions": 703,
+    "total_breaking": 0,
+    "all_audits_passed": true
+  },
+  "repositories": [
+    {
+      "repo_path": "/home/runner/work/daily-git-digest/daily-git-digest",
+      "repo_name": "daily-git-digest",
+      "branch": "main",
+      "head_hash": "497ea0ed7bbfe5236b83801fac28278a6c66979b",
+      "remote_url": "https://github.com/Mr-Nobody-Anonymous/daily-git-digest",
+      "rev_range": "79a9b334ce56752b5ac57d09018cf382838c55f0..HEAD",
+      "since_iso": null,
+      "no_new_commits": false,
+      "commits": [
+        {
+          "short_hash": "497ea0e",
+          "full_hash": "497ea0ed7bbfe5236b83801fac28278a6c66979b",
+          "author": "Mr-Nobody-Anonymous",
+          "email": "bmx310712@gmail.com",
+          "date": "2026-12-08T18:02:32+03:00",
+          "parents": [
+            "605d3147caf98b19c3936e54036502f650f6af2d"
+          ],
+          "is_merge": false,
+          "subject": "feat: fix self-audit CI loop, diff bugs, and add multi-repo, GitHub, health, diff hygiene, HTML/JSON/webhook, and test suite",
+          "body": ""
+        }
+      ],
+      "skipped_commits": [
+        {
+          "short_hash": "605d314",
+          "full_hash": "605d3147caf98b19c3936e54036502f650f6af2d",
+          "author": "github-actions[bot]",
+          "email": "github-actions[bot]@users.noreply.github.com",
+          "date": "2026-12-08T09:09:32Z",
+          "parents": [
+            "79a9b334ce56752b5ac57d09018cf382838c55f0"
+          ],
+          "is_merge": false,
+          "subject": "docs: update daily git digest and release notes [skip ci]",
+          "body": ""
+        }
+      ],
+      "categorized": {
+        "features": [
+          {
+            "short_hash": "497ea0e",
+            "full_hash": "497ea0ed7bbfe5236b83801fac28278a6c66979b",
+            "author": "Mr-Nobody-Anonymous",
+            "email": "bmx310712@gmail.com",
+            "date": "2026-12-08T18:02:32+03:00",
+            "parents": [
+              "605d3147caf98b19c3936e54036502f650f6af2d"
+            ],
+            "is_merge": false,
+            "subject": "feat: fix self-audit CI loop, diff bugs, and add multi-repo, GitHub, health, diff hygiene, HTML/JSON/webhook, and test suite",
+            "body": "",
+            "conv_type": "feat",
+            "scope": null,
+            "clean_subject": "fix self-audit CI loop, diff bugs, and add multi-repo, GitHub, health, diff hygiene, HTML/JSON/webhook, and test suite",
+            "is_conventional": true,
+            "is_breaking": false,
+            "breaking_note": "",
+            "pr_numbers": [],
+            "closed_issues": [],
+            "ticket_refs": [],
+            "is_wip": false
+          }
+        ],
+        "fixes": [],
+        "security": [],
+        "reverts": [],
+        "refactor": [],
+        "tests": [],
+        "docs": [],
+        "chores": [],
+        "merges": []
+      },
+      "other": [],
+      "breaking": [],
+      "metrics": {
+        "files_changed": 15,
+        "insertions": 3034,
+        "deletions": 703,
+        "commit_files_touched": 15,
+        "commit_insertions": 3034,
+        "commit_deletions": 703,
+        "top_files": [
+          {
+            "path": ".agents/skills/daily-git-digest/scripts/digest_generator.py",
+            "insertions": 564,
+            "deletions": 305,
+            "churn": 869,
+            "touches": 1,
+            "is_binary": false
+          },
+          {
+            "path": ".agents/skills/daily-git-digest/scripts/git_utils.py",
+            "insertions": 610,
+            "deletions": 0,
+            "churn": 610,
+            "touches": 1,
+            "is_binary": false
+          },
+          {
+            "path": ".agents/skills/daily-git-digest/scripts/renderers.py",
+            "insertions": 604,
+            "deletions": 0,
+            "churn": 604,
+            "touches": 1,
+            "is_binary": false
+          },
+          {
+            "path": "tests/test_digest.py",
+            "insertions": 472,
+            "deletions": 0,
+            "churn": 472,
+            "touches": 1,
+            "is_binary": false
+          },
+          {
+            "path": ".agents/skills/daily-git-digest/scripts/analyzer.py",
+            "insertions": 372,
+            "deletions": 0,
+            "churn": 372,
+            "touches": 1,
+            "is_binary": false
+          },
+          {
+            "path": ".agents/skills/daily-git-digest/SKILL.md",
+            "insertions": 64,
+            "deletions": 116,
+            "churn": 180,
+            "touches": 1,
+            "is_binary": false
+          },
+          {
+            "path": "SKILL.md",
+            "insertions": 64,
+            "deletions": 116,
+            "churn": 180,
+            "touches": 1,
+            "is_binary": false
+          },
+          {
+            "path": ".agents/skills/daily-git-digest/scripts/schedule_task.ps1",
+            "insertions": 107,
+            "deletions": 33,
+            "churn": 140,
+            "touches": 1,
+            "is_binary": false
+          },
+          {
+            "path": "README.md",
+            "insertions": 69,
+            "deletions": 64,
+            "churn": 133,
+            "touches": 1,
+            "is_binary": false
+          },
+          {
+            "path": ".agents/skills/daily-git-digest/references/architecture.md",
+            "insertions": 30,
+            "deletions": 55,
+            "churn": 85,
+            "touches": 1,
+            "is_binary": false
+          }
+        ],
+        "extensions": [
+          {
+            "ext": ".py",
+            "files": 5,
+            "insertions": 2622,
+            "deletions": 305
+          },
+          {
+            "ext": ".md",
+            "files": 6,
+            "insertions": 246,
+            "deletions": 362
+          },
+          {
+            "ext": ".ps1",
+            "files": 1,
+            "insertions": 107,
+            "deletions": 33
+          },
+          {
+            "ext": ".yml",
+            "files": 2,
+            "insertions": 58,
+            "deletions": 3
+          },
+          {
+            "ext": "(no ext)",
+            "files": 1,
+            "insertions": 1,
+            "deletions": 0
+          }
+        ],
+        "contributors": [
+          {
+            "author": "Mr-Nobody-Anonymous",
+            "commits": 1,
+            "insertions": 3034,
+            "deletions": 703,
+            "files_touched": 15
+          }
+        ],
+        "binary_files": 0
+      },
+      "tags": [],
+      "health": {
+        "clean": true,
+        "staged": 0,
+        "modified": 0,
+        "untracked": 0,
+        "stash_count": 0,
+        "upstream": "origin/main",
+        "ahead": 0,
+        "behind": 0,
+        "stale_merged_branches": [],
+        "latest_describe": null
+      },
+      "diff_hygiene": null,
+      "github": null,
+      "self_audit": {
+        "passed": true,
+        "gapless_verified": true,
+        "hashes_verified": true,
+        "missing_hashes": [],
+        "wip_commits": [],
+        "conventional_count": 1,
+        "conventional_pct": 100.0,
+        "ticketed_count": 0,
+        "ticket_pct": 0.0,
+        "warnings": []
+      }
+    }
+  ]
+}
